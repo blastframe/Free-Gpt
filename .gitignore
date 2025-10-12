@@ -1,0 +1,79 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Blender
+*.blend1
+*.blend2
+*.blend@
+
+# Extension specific
+wheels/
+*.whl
+*.tar.gz
+
+# Logs
+*.log
+data/*.log
+
+# Temporary files
+*.tmp
+*.temp
+
+# Config files that may contain sensitive data
+config.json
+settings.json
+
+# Downloaded models/data (keep structure but not content)
+data/models_config.json.bak
+data/cache/
+data/temp/
+
+# Build artifacts
+*.zip
+*.tar
+*.gz
