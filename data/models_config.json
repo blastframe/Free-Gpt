@@ -1,8 +1,38 @@
 {
   "active": [
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gpt-4",
+    "gpt-4-turbo",
+    "gpt-3.5-turbo",
+    "chatgpt-4o-latest",
+    "gpt-5",
+    "gpt-5-mini",
+    "claude-3-opus",
+    "claude-3-sonnet",
+    "claude-3-haiku",
+    "claude-3.5-sonnet",
+    "claude-4-sonnet",
+    "gemini-pro",
+    "gemini-1.5-pro",
+    "gemini-1.5-flash",
+    "llama-3.1-8b",
+    "llama-3.1-70b",
+    "llama-3.1-405b",
+    "llama-3.2-11b",
+    "llama-3.2-90b",
+    "o1-preview",
+    "o1-mini",
+    "o3-mini",
+    "perplexity",
+    "perplexity-labs",
+    "meta-ai",
+    "mixtral-8x7b",
+    "codestral",
+    "deepseek-coder",
+    "yi-34b-chat"
   ],
-  "deprecated": [
-  ],
+  "deprecated": ["gpt-3.5", "text-davinci-003", "text-davinci-002"],
   "image_models": [
     "sdxl-turbo",
     "sd-3.5",
@@ -11,6 +41,8 @@
     "flux-dev",
     "flux-schnell",
     "dall-e-3",
-    "midjourney"
+    "dall-e-2",
+    "midjourney",
+    "stable-diffusion-xl"
   ]
 }

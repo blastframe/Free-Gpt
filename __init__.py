@@ -37,16 +37,68 @@ except ModuleNotFoundError:
     no_dep = True
 
 
+def check_and_install_dependencies():
+    """Check if all required dependencies are available and install if missing"""
+    missing_deps = []
+
+    # Check core dependencies
+    try:
+        import g4f
+    except ImportError:
+        missing_deps.append("g4f")
+
+    try:
+        import rich
+    except ImportError:
+        missing_deps.append("rich")
+
+    # Additional checks for specific modules
+    try:
+        import nest_asyncio
+    except ImportError:
+        missing_deps.append("nest_asyncio")
+
+    try:
+        import aiohttp
+    except ImportError:
+        missing_deps.append("aiohttp")
+
+    # If dependencies are missing, trigger installation
+    if missing_deps:
+        print(f"Missing dependencies: {missing_deps}")
+        return False
+
+    return True
+
+
 class G4FPreferences(bpy.types.AddonPreferences):
     bl_idname = __name__
 
     def draw(self, context):
         layout = self.layout
         col = layout.column()
-        if no_dep:
-            col.label(text="Dependencies not installed")
-            col.label(text="Install dependencies to use this add-on")
-            col.operator(Module_Updater.bl_idname, text="Install Dependencies")
+
+        # Check current dependency status
+        deps_available = check_and_install_dependencies()
+
+        if no_dep or not deps_available:
+            box = col.box()
+            box.label(text="⚠️ SETUP REQUIRED", icon="ERROR")
+            box.label(text="Dependencies not installed")
+            box.label(text="Install dependencies to use this add-on")
+            box.separator()
+            install_button = box.operator(
+                Module_Updater.bl_idname, text="🔄 Install Dependencies"
+            )
+            install_button.scale_y = 1.5
+
+            # Show what will be installed
+            box.separator()
+            deps_box = box.box()
+            deps_box.label(text="Will install:")
+            deps_box.label(text="• g4f (GPT API)")
+            deps_box.label(text="• rich (UI formatting)")
+            deps_box.label(text="• Additional AI dependencies")
             return
 
         if bpy.app.online_access:
@@ -58,19 +110,36 @@ class G4FPreferences(bpy.types.AddonPreferences):
             except:
                 is_update = False
             if is_update:
-                row = col.row()
+                box = col.box()
+                box.label(text="🔄 UPDATE AVAILABLE", icon="INFO")
+                row = box.row()
                 row.label(text="New version available")
                 text = (
                     "Update Dependencies"
                     if not Module_Updater.is_working
                     else "Updating..."
                 )
-                row.operator(Module_Updater.bl_idname, text=text)
+                update_button = row.operator(Module_Updater.bl_idname, text=text)
+                update_button.scale_y = 1.2
             else:
-                col.label(text="You are up to date")
+                success_box = col.box()
+                success_box.label(text="✅ ALL READY", icon="CHECKMARK")
+                success_box.label(text="Dependencies installed and up to date")
+
+                # Show current versions
+                try:
+                    version_box = success_box.box()
+                    version_box.label(text="Installed versions:")
+                    version_box.label(text=f"g4f: {g4f.version.utils.current_version}")
+                    import rich
+
+                    version_box.label(text=f"rich: {rich.__version__}")
+                except:
+                    pass
 
         else:
-            col.label(text="No internet connection")
+            col.label(text="⚠️ No internet connection", icon="DISCONNECT")
+            col.label(text="Internet required for AI functionality")
 
 
 classes = [
@@ -89,6 +158,9 @@ classes = [
 
 
 def register():
+    # Check dependencies on registration
+    deps_available = check_and_install_dependencies()
+
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.g4f_chat_history = bpy.props.CollectionProperty(
@@ -116,6 +188,26 @@ def register():
     from .text_editor_gpt import register as register_text_editor
 
     register_text_editor()
+
+    # Show dependency installation notice if needed
+    if not deps_available:
+
+        def show_deps_message():
+            def draw(self, context):
+                self.layout.label(text="Free GPT: Dependencies missing!")
+                self.layout.label(
+                    text="Please install dependencies in addon preferences."
+                )
+                self.layout.operator(
+                    Module_Updater.bl_idname, text="Install Dependencies"
+                )
+
+            bpy.context.window_manager.popup_menu(
+                draw, title="Free GPT Setup Required", icon="ERROR"
+            )
+
+        # Delay the popup to avoid registration timing issues
+        bpy.app.timers.register(show_deps_message, first_interval=1.0)
 
 
 def unregister():

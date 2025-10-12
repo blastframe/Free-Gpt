@@ -7,7 +7,7 @@ import os
 from .utils import create_models, setup_logger
 from . import toml
 
-Modules = ["g4f", "rich"]
+Modules = ["g4f", "rich", "nest_asyncio", "aiohttp"]
 
 
 class Module_Updater(bpy.types.Operator):
