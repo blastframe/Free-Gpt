@@ -67,13 +67,16 @@ class G4F_OT_Callback(bpy.types.Operator):
         Returns:
             set: {'RUNNING_MODAL'} to indicate modal operation.
         """
+        print("DEBUG: Execute method called")
         # Initialize logging and console
         self.logger = setup_logger()
         self.console = Console()
         self.logger.info("Starting new G4F callback operation")
         self.console.print("[bold cyan]Starting AI generation...[/bold cyan]")
+        print("DEBUG: Logger and console initialized")
 
         # Set up initial state
+        print("DEBUG: Setting up initial state")
         context.scene.g4f_button_pressed = True
         with self._progress_lock:
             self._progress = 0.0
@@ -86,30 +89,52 @@ class G4F_OT_Callback(bpy.types.Operator):
         self._thread = None
         self._timer = None
         self.is_image_model = False
+        print("DEBUG: Initial state set")
 
         # Get input data
         ai_model = context.scene.ai_models
         chat_input = context.scene.g4f_chat_input
         chat_history = context.scene.g4f_chat_history
+        print(
+            f"DEBUG: Got input data - Model: {ai_model}, Input: '{chat_input[:50]}...'"
+        )
+
         system_prompt = self.get_system_prompt(ai_model)
+        print(f"DEBUG: Got system prompt, length: {len(system_prompt)}")
 
         # Launch generation thread
+        print("DEBUG: About to launch thread")
         self.logger.debug(
             f"Launching thread with model: {ai_model}, input length: {len(chat_input)}"
         )
         self.console.print(f"[cyan]Using model:[/cyan] [italic]{ai_model}[/italic]")
-        self._thread = threading.Thread(
-            target=self.generate_g4f_code,
-            args=(chat_input, chat_history, ai_model, system_prompt),
-        )
-        self._thread.start()
+
+        try:
+            self._thread = threading.Thread(
+                target=self.generate_g4f_code,
+                args=(chat_input, chat_history, ai_model, system_prompt),
+            )
+            print("DEBUG: Thread created successfully")
+            self._thread.start()
+            print("DEBUG: Thread started successfully")
+        except Exception as e:
+            print(f"DEBUG: Error creating/starting thread: {e}")
+            return {"CANCELLED"}
 
         # Set up modal timer
-        self._timer = context.window_manager.event_timer_add(
-            0.01, window=context.window
-        )
+        print("DEBUG: Setting up modal timer")
+        try:
+            self._timer = context.window_manager.event_timer_add(
+                0.01, window=context.window
+            )
+            print("DEBUG: Timer created successfully")
+        except Exception as e:
+            print(f"DEBUG: Error creating timer: {e}")
+            return {"CANCELLED"}
+
         self.report({"INFO"}, "Generating... (ESC=Abort)")
         context.window_manager.modal_handler_add(self)
+        print("DEBUG: Modal handler added, returning RUNNING_MODAL")
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
@@ -123,6 +148,7 @@ class G4F_OT_Callback(bpy.types.Operator):
             set: Status indicating how to proceed ('PASS_THROUGH', 'CANCELLED', 'FINISHED').
         """
         if event.type == "ESC":
+            print("DEBUG: ESC key pressed")
             self.logger.info("User requested abort via ESC key")
             self.console.print(
                 "[bold red]ESC pressed - Aborting operation...[/bold red]"
@@ -132,13 +158,22 @@ class G4F_OT_Callback(bpy.types.Operator):
             return {"PASS_THROUGH"}
 
         if event.type == "TIMER":
+            # Update progress
             with self._progress_lock:
-                context.scene.g4f_progress = self._progress
+                current_progress = self._progress
+                context.scene.g4f_progress = current_progress
+
             context.area.tag_redraw()  # Redraw UI to reflect progress
+
+            # Check if cancelled
             if self.is_cancelled and self.cancel_done:
+                print("DEBUG: Operation cancelled, cleaning up")
                 self.cleanup(context)
                 return {"CANCELLED"}
+
+            # Check if done
             if self.is_done and not self.is_cancelled:
+                print("DEBUG: Operation completed, executing callback")
                 self.logger.debug("Operation completed, executing callback")
                 self.console.print(
                     "[green]Generation complete, executing callback...[/green]"
@@ -146,6 +181,22 @@ class G4F_OT_Callback(bpy.types.Operator):
                 self.callback(context, self.code_buffers, self.is_image_model)
                 self.cleanup(context)
                 return {"FINISHED"}
+
+            # Check for errors
+            if self.error:
+                print(f"DEBUG: Error detected in modal: {self.error}")
+                self.cleanup(context)
+                return {"CANCELLED"}
+
+            # Print progress occasionally for debugging
+            if hasattr(self, "_last_debug_progress"):
+                if abs(current_progress - self._last_debug_progress) > 0.1:
+                    print(f"DEBUG: Progress update: {current_progress:.2f}")
+                    self._last_debug_progress = current_progress
+            else:
+                print(f"DEBUG: Initial progress: {current_progress:.2f}")
+                self._last_debug_progress = current_progress
+
         return {"PASS_THROUGH"}
 
     # --- Generation Logic ---
@@ -158,6 +209,8 @@ class G4F_OT_Callback(bpy.types.Operator):
             model (str): AI model name.
             system_prompt (str): System prompt for the AI.
         """
+        print("DEBUG: ===== THREAD STARTED - generate_g4f_code method called =====")
+
         self.logger.info("Starting generation")
         self.console.print("[blue]Generating response...[/blue]")
         print(f"DEBUG: Starting generation with model: {model}")
@@ -637,12 +690,16 @@ class G4F_OT_Callback(bpy.types.Operator):
         Args:
             context: Blender context.
         """
+        print("DEBUG: Cleanup method called")
         try:
             if self._timer is not None:
+                print("DEBUG: Removing timer")
                 context.window_manager.event_timer_remove(self._timer)
                 self._timer = None
             if self._thread is not None and self._thread.is_alive():
+                print("DEBUG: Joining thread")
                 self._thread.join(timeout=1.0)
+            print("DEBUG: Resetting UI state")
             context.scene.g4f_button_pressed = False
             context.scene.g4f_progress = 0.0
             with self._progress_lock:

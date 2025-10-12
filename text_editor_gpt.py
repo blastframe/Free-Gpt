@@ -89,6 +89,7 @@ class TEXT_OT_send_to_gpt(Operator):
             if area.type == "TEXT_EDITOR":
                 for space in area.spaces:
                     if space.type == "TEXT_EDITOR":
+                        context.space_data.show_word_wrap = True
                         space.text = response_text
                         break
                 break
