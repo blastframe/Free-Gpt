@@ -3,7 +3,7 @@ bl_info = {
     "blender": (4, 2, 0),
     "category": "Object",
     "author": "haseebahmed295, blastframe",
-    "version": (1, 3, 3),
+    "version": (1, 3, 4),
     "location": "3D View > UI > Free Gpt",
     "description": "Automate Blender using GPT without an API key.",
     "warning": "",

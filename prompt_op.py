@@ -26,7 +26,6 @@ except ModuleNotFoundError:
     no_g4f = True
 
 
-
 class G4F_OT_Callback(bpy.types.Operator):
     """Operator to handle AI generation tasks with progress monitoring in Blender."""
 
@@ -473,6 +472,37 @@ class G4F_OT_Callback(bpy.types.Operator):
             self.logger.error(f"Error during cleanup: {str(e)}")
             self.console.print(f"[red]Cleanup error:[/red] {str(e)}")
             self.report({"ERROR"}, f"Cleanup failed: {str(e)}")
+
+
+class G4F_OT_Cancel(bpy.types.Operator):
+    """Cancel the current AI generation process"""
+
+    bl_idname = "g4f.cancel"
+    bl_label = "Cancel Generation"
+    bl_description = "Cancel the current AI generation process"
+    bl_options = {"REGISTER"}
+
+    @classmethod
+    def poll(cls, context):
+        """Enable only when generation is in progress"""
+        return context.scene.g4f_button_pressed
+
+    def execute(self, context):
+        """Cancel the current generation and cleanup"""
+        logger = setup_logger()
+        logger.info("User requested cancellation")
+
+        # Reset progress and button state
+        context.scene.g4f_progress = 0.0
+        context.scene.g4f_button_pressed = False
+
+        # The actual cancellation logic is handled by the callback operator
+        # when it detects g4f_button_pressed is False
+
+        self.report({"INFO"}, "Generation cancelled")
+        logger.info("Cancellation completed")
+
+        return {"FINISHED"}
 
 
 class G4F_TEST_OT_TestModels(bpy.types.Operator):
