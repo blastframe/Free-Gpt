@@ -3,7 +3,7 @@ bl_info = {
     "blender": (4, 2, 0),
     "category": "Object",
     "author": "haseebahmed295, blastframe",
-    "version": (1, 3, 0),
+    "version": (1, 3, 2),
     "location": "3D View > UI > Free Gpt",
     "description": "Automate Blender using GPT without an API key.",
     "warning": "",
@@ -20,12 +20,14 @@ if "bpy" in locals():
     importlib.reload(ui_op)
     importlib.reload(interface)
     importlib.reload(prompt_op)
+    importlib.reload(text_editor_gpt)
 
 from .utils import create_models
 from .dependencies import Module_Updater
 from .ui_op import G4F_OT_ClearChat, G4F_OT_ShowCode, G4T_Del_Message
 from .interface import Chat_PT_history, G4f_PT_main
 from .prompt_op import G4F_OT_Callback, G4F_TEST_OT_TestModels
+from .text_editor_gpt import TEXT_OT_send_to_gpt, TEXT_PT_gpt_panel
 import bpy
 
 no_dep = False
@@ -81,6 +83,8 @@ classes = [
     G4F_OT_ShowCode,
     Module_Updater,
     G4F_TEST_OT_TestModels,
+    TEXT_OT_send_to_gpt,
+    TEXT_PT_gpt_panel,
 ]
 
 
@@ -108,8 +112,18 @@ def register():
     bpy.types.PropertyGroup.content = bpy.props.StringProperty()
     bpy.types.Scene.g4f_button_pressed = bpy.props.BoolProperty()
 
+    # Register text editor integration
+    from .text_editor_gpt import register as register_text_editor
+
+    register_text_editor()
+
 
 def unregister():
+    # Unregister text editor integration first
+    from .text_editor_gpt import unregister as unregister_text_editor
+
+    unregister_text_editor()
+
     for cls in classes:
         bpy.utils.unregister_class(cls)
     del bpy.types.Scene.g4f_progress
