@@ -1,73 +1,167 @@
 import json
 import os
-import re
-import urllib.request
-from typing import List, Tuple
+from typing import List, Tuple, Optional
+import time
 
 from .Settings import JSON_PATH
 
-# Map legacy model names to their current equivalents.
-# Some model identifiers change over time; mapping them here prevents
-# hard‑coded names from silently failing when the underlying provider
-# renames a model.
-MODEL_ALIASES = {
-    # Older gemini pro model has been replaced by the preview model.
-    "gemini-2.5-pro": "models/gemini-2.5-pro-preview-03-25",
+# Cache configuration
+CACHE_DURATION = 86400  # 24 hours in seconds
+_model_cache: Optional[List[Tuple[str, str, str]]] = None
+_cache_timestamp: float = 0
+
+# Curated list of latest/best models only - optimized for performance
+CURATED_MODELS = {
+    # ChatGPT models (latest)
+    "gpt-4o": "GPT-4o (Latest ChatGPT)",
+    "gpt-4o-mini": "GPT-4o Mini (Fast ChatGPT)",
+    "o1": "o1 (Advanced Reasoning)",
+    "o1-mini": "o1 Mini (Fast Reasoning)",
+    
+    # Llama models (latest)
+    "llama-3.1-70b": "Llama 3.1 70B",
+    "llama-3.2-70b": "Llama 3.2 70B", 
+    "llama-3.3-70b": "Llama 3.3 70B",
+    
+    # Mistral models (latest)
+    "mistral-7b": "Mistral 7B",
+    "mistral-nemo": "Mistral Nemo",
+    
+    # Phi models (latest)
+    "phi-4": "Phi-4 (Microsoft)",
+    
+    # WizardLM models (latest)
+    "wizardlm-2-7b": "WizardLM 2 7B",
+    
+    # Gemini models (latest)
+    "gemini-2.0": "Gemini 2.0",
+    "gemini-2.0-flash": "Gemini 2.0 Flash",
+    "models/gemini-2.5-pro-preview-03-25": "Gemini 2.5 Pro",
+    
+    # Gemma models (latest)
+    "gemma-2b": "Gemma 2B",
+    "gemma-2-9b": "Gemma 2 9B",
+    "gemma-2-27b": "Gemma 2 27B",
+    
+    # Command models (latest)
+    "command-r": "Command R",
+    "command-r-plus": "Command R Plus",
+    
+    # Qwen models (latest)
+    "qwen-2.5": "Qwen 2.5",
+    "qwen-2.5-7b": "Qwen 2.5 7B", 
+    "qwen-2.5-72b": "Qwen 2.5 72B",
+    
+    # DeepSeek models (latest)
+    "deepseek-v3": "DeepSeek V3",
+    "deepseek-r1": "DeepSeek R1",
+    "deepseek-r1-distill-qwen-1.5b": "DeepSeek R1 Distill",
+    
+    # Janus models (latest)
+    "janus-pro-7b": "Janus Pro 7B",
+    
+    # Grok models (latest)
+    "grok-2": "Grok 2",
+    "grok-3": "Grok 3",
+    
+    # Nemotron models (latest)
+    "nemotron-70b": "Nemotron 70B",
+    
+    # Dolphin models (latest)
+    "dolphin-2.6": "Dolphin 2.6",
+    "dolphin-2.9": "Dolphin 2.9",
 }
 
-# Additional models that are not yet part of g4f.models._all_models.  These are
-# manually curated from the g4f documentation page and include newer
-# ChatGPT‑5 and Claude models.  If g4f later exposes these models
-# natively, they will be de‑duplicated automatically.
-EXTRA_MODELS = [
-    "gpt-5",            # ChatGPT 5 (general)
-    "gpt-5-turbo",      # ChatGPT 5 Turbo variant
-    "claude-3-sonnet",  # Anthropic Claude 3 Sonnet
-    "claude-3-haiku",   # Anthropic Claude 3 Haiku
-    "claude-3-opus",    # Anthropic Claude 3 Opus
-]
+# Map legacy model names to their current equivalents
+MODEL_ALIASES = {
+    "gemini-2.5-pro": "models/gemini-2.5-pro-preview-03-25",
+    "gemini-pro": "gemini-2.0",
+}
 
-def _fetch_models_from_docs() -> List[str]:
-    """
-    Fetch available model identifiers from the g4f documentation page.
 
-    The documentation lists models using a ``models/<name>`` prefix.  This
-    function downloads the page and extracts the model names using a simple
-    regular expression.  In case of any failure (for example, no internet
-    connection), an empty list is returned.
-    """
-    url = "https://g4f.dev/docs/providers-and-models"
+def _is_cache_valid() -> bool:
+    """Check if the current cache is still valid based on timestamp."""
+    return (
+        _model_cache is not None 
+        and time.time() - _cache_timestamp < CACHE_DURATION
+    )
+
+
+def _load_persisted_cache() -> Optional[List[Tuple[str, str, str]]]:
+    """Load cached models from the JSON file if it exists and is recent."""
+    if not os.path.exists(JSON_PATH):
+        return None
+        
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-        # Extract everything following "models/" up to the next whitespace or quote.
-        matches = re.findall(r"models/([a-zA-Z0-9_.\\-]+)", html)
-        # Deduplicate while preserving order
-        seen = set()
-        result = []
-        for m in matches:
-            if m not in seen:
-                seen.add(m)
-                result.append(m)
-        return result
+        with open(JSON_PATH, "r") as f:
+            data = json.load(f)
+            
+        # Check if cache data exists and has a recent timestamp
+        cache_data = data.get("model_cache")
+        cache_time = data.get("cache_timestamp", 0)
+        
+        if (
+            cache_data is not None
+            and time.time() - cache_time < CACHE_DURATION
+        ):
+            return [(m["id"], m["name"], m["desc"]) for m in cache_data]
+            
     except Exception:
-        # On network or parsing failure, silently fall back to an empty list.
-        return []
+        pass
+        
+    return None
+
+
+def _save_cache_to_file(models: List[Tuple[str, str, str]]) -> None:
+    """Save the current model cache to the JSON file."""
+    try:
+        # Load existing data or create new structure
+        data = {}
+        if os.path.exists(JSON_PATH):
+            with open(JSON_PATH, "r") as f:
+                data = json.load(f)
+        
+        # Update cache data
+        data["model_cache"] = [
+            {"id": m[0], "name": m[1], "desc": m[2]} for m in models
+        ]
+        data["cache_timestamp"] = time.time()
+        
+        # Write back to file
+        with open(JSON_PATH, "w") as f:
+            json.dump(data, f, indent=2)
+            
+    except Exception:
+        pass  # Silent failure - cache is optional
 
 
 def get_models() -> List[Tuple[str, str, str]]:
     """
-    Build a list of available model tuples (id, name, description).
-
-    The base list is sourced from g4f.models._all_models if that module is
-    available.  It is combined with a set of extra models sourced from the
-    g4f documentation and some manually curated names.  Models listed in the
-    ``deprecated`` array of the JSON configuration file are removed.  Any
-    aliases defined in MODEL_ALIASES are resolved to their canonical names.
-
+    Get a curated list of the latest AI models with caching.
+    
+    This function returns a cached list of models to avoid slow web requests.
+    The cache is valid for 24 hours and persists across Blender sessions.
+    
     Returns:
-        A list of triples suitable for use with Blender's EnumProperty.
+        A list of tuples (id, name, description) for use with EnumProperty.
     """
+    global _model_cache, _cache_timestamp
+    
+    # Return cached models if available and valid
+    if _is_cache_valid():
+        return _model_cache
+    
+    # Try to load from persisted cache first
+    persisted_cache = _load_persisted_cache()
+    if persisted_cache is not None:
+        _model_cache = persisted_cache
+        _cache_timestamp = time.time()
+        return _model_cache
+    
+    # Build fresh model list from curated models
+    print("Building fresh model list (cached for 24 hours)...")
+    
+    # Get deprecated models from config to filter out
     deprecated_models = set()
     if os.path.exists(JSON_PATH):
         try:
@@ -75,38 +169,44 @@ def get_models() -> List[Tuple[str, str, str]]:
                 data = json.load(f)
             deprecated_models = set(data.get("deprecated", []))
         except Exception:
-            # If the JSON config cannot be read, treat it as empty.
-            deprecated_models = set()
-
-    base_models: List[str] = []
-    # Attempt to import g4f to retrieve its internal model registry.  Guarded by
-    # a try/except so the add‑on still functions when g4f is not installed.
-    try:
-        import g4f  # type: ignore
-        # Disable automatic version checks to avoid network calls.
-        g4f.debug.version_check = False  # type: ignore
-        base_models = [
-            model
-            for model in getattr(g4f.models, "_all_models", [])
-            if model not in deprecated_models
-        ]
-    except Exception:
-        base_models = []
-
-    # Fetch models from the documentation as a fallback/augmentation.
-    docs_models = _fetch_models_from_docs()
-
-    # Merge base, docs and extra lists, apply aliases and remove deprecated items.
-    combined: List[str] = []
-    for model in base_models + docs_models + EXTRA_MODELS:
-        # Resolve alias if one exists.
-        canonical = MODEL_ALIASES.get(model, model)
-        if canonical in deprecated_models:
+            pass
+    
+    # Build model list from curated models
+    models = []
+    for model_id, display_name in CURATED_MODELS.items():
+        # Apply aliases
+        canonical_id = MODEL_ALIASES.get(model_id, model_id)
+        
+        # Skip deprecated models
+        if canonical_id in deprecated_models:
             continue
-        if canonical not in combined:
-            combined.append(canonical)
-
-    # Create triplets (identifier, name, description).  Use the model id for all
-    # three values because the UI only shows the name once.
-    return [(m, m, m) for m in combined]
-
+            
+        # Add to list
+        models.append((canonical_id, display_name, display_name))
+    
+    # Sort alphabetically by display name
+    models.sort(key=lambda x: x[1])
+    
+    # Set default to Gemini 2.5 Pro if available
+    gemini_model = None
+    other_models = []
+    
+    for model in models:
+        if "Gemini 2.5 Pro" in model[1]:
+            gemini_model = model
+        else:
+            other_models.append(model)
+    
+    # Put Gemini 2.5 Pro first if found
+    if gemini_model:
+        models = [gemini_model] + other_models
+    
+    # Update cache
+    _model_cache = models
+    _cache_timestamp = time.time()
+    
+    # Persist cache to file
+    _save_cache_to_file(models)
+    
+    print(f"Loaded {len(models)} curated models")
+    return models
