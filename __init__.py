@@ -26,7 +26,7 @@ from .utils import create_models
 from .dependencies import Module_Updater
 from .ui_op import G4F_OT_ClearChat, G4F_OT_ShowCode, G4T_Del_Message
 from .interface import Chat_PT_history, G4f_PT_main
-from .prompt_op import G4F_OT_Callback, G4F_TEST_OT_TestModels
+from .prompt_op import G4F_OT_Callback, G4F_OT_Cancel, G4F_TEST_OT_TestModels
 from .text_editor_gpt import TEXT_OT_send_to_gpt, TEXT_PT_gpt_panel
 import bpy
 
@@ -148,6 +148,7 @@ classes = [
     G4f_PT_main,
     G4F_OT_ClearChat,
     G4F_OT_Callback,
+    G4F_OT_Cancel,
     G4T_Del_Message,
     G4F_OT_ShowCode,
     Module_Updater,

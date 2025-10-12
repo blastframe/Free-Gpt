@@ -70,12 +70,19 @@ class G4f_PT_main(bpy.types.Panel):
 
         column.scale_y = 1.25
 
-        # Button
+        # Button row with Prompt and Cancel
         button_label = (
             "Please wait..." if context.scene.g4f_button_pressed else "Prompt"
         )
         row = column.row(align=True)
-        row.operator(G4F_OT_Callback.bl_idname, text=button_label)
+
+        # Main prompt button
+        prompt_button = row.operator(G4F_OT_Callback.bl_idname, text=button_label)
+        prompt_button.enabled = not context.scene.g4f_button_pressed
+
+        # Cancel button (only show when operation is running)
+        if context.scene.g4f_button_pressed:
+            cancel_button = row.operator("g4f.cancel", text="Cancel", icon="X")
 
         # Progress indicator with dynamic text
         if context.scene.g4f_button_pressed:

@@ -33,6 +33,9 @@ class G4F_OT_Callback(bpy.types.Operator):
     bl_label = "Callback for Thread"
     bl_description = "Callback Model Operator"
 
+    # Class variable to track the currently running instance
+    _current_instance = None
+
     # --- Initialization ---
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -41,6 +44,16 @@ class G4F_OT_Callback(bpy.types.Operator):
         self._progress_lock = threading.Lock()  # Lock for thread-safe progress updates
 
     # --- Class Methods ---
+    @classmethod
+    def cancel_current_operation(cls):
+        """Cancel the currently running operation if any."""
+        if cls._current_instance is not None:
+            print("DEBUG: Cancelling current operation due to model change")
+            cls._current_instance.is_cancelled = True
+            cls._current_instance = None
+            return True
+        return False
+
     @classmethod
     def poll(cls, context):
         """Check if the operator can be executed.
@@ -68,6 +81,15 @@ class G4F_OT_Callback(bpy.types.Operator):
             set: {'RUNNING_MODAL'} to indicate modal operation.
         """
         print("DEBUG: Execute method called")
+
+        # Cancel any existing operation
+        if self.__class__._current_instance is not None:
+            print("DEBUG: Cancelling existing operation before starting new one")
+            self.__class__.cancel_current_operation()
+
+        # Set this instance as the current one
+        self.__class__._current_instance = self
+
         # Initialize logging and console
         self.logger = setup_logger()
         self.console = Console()
@@ -691,6 +713,12 @@ class G4F_OT_Callback(bpy.types.Operator):
             context: Blender context.
         """
         print("DEBUG: Cleanup method called")
+
+        # Clear the current instance if it's this one
+        if self.__class__._current_instance == self:
+            self.__class__._current_instance = None
+            print("DEBUG: Cleared current instance")
+
         try:
             if self._timer is not None:
                 print("DEBUG: Removing timer")
@@ -714,8 +742,30 @@ class G4F_OT_Callback(bpy.types.Operator):
             self.console.print("[yellow]Cleanup completed[/yellow]")
         except Exception as e:
             self.logger.error(f"Error during cleanup: {str(e)}")
-            self.console.print(f"[red]Cleanup error:[/red] {str(e)}")
-            self.report({"ERROR"}, f"Cleanup failed: {str(e)}")
+
+
+class G4F_OT_Cancel(bpy.types.Operator):
+    """Cancel the current AI generation operation."""
+
+    bl_idname = "g4f.cancel"
+    bl_label = "Cancel Generation"
+    bl_description = "Cancel the current AI generation process"
+
+    @classmethod
+    def poll(cls, context):
+        """Check if there's an operation to cancel."""
+        return context.scene.g4f_button_pressed
+
+    def execute(self, context):
+        """Cancel the current operation."""
+        print("DEBUG: Manual cancel requested")
+        if G4F_OT_Callback.cancel_current_operation():
+            self.report({"INFO"}, "Generation cancelled")
+            print("DEBUG: Successfully cancelled operation")
+        else:
+            self.report({"WARNING"}, "No operation to cancel")
+            print("DEBUG: No operation found to cancel")
+        return {"FINISHED"}
 
 
 class G4F_TEST_OT_TestModels(bpy.types.Operator):

@@ -68,6 +68,20 @@ def setup_logger():
     return logging.getLogger("G4F_Callback")
 
 
+def on_model_change(self, context):
+    """Callback when the AI model is changed."""
+    print(f"DEBUG: Model changed to: {context.scene.ai_models}")
+
+    # Cancel any running operation
+    try:
+        from .prompt_op import G4F_OT_Callback
+
+        if G4F_OT_Callback.cancel_current_operation():
+            print("DEBUG: Cancelled running operation due to model change")
+    except Exception as e:
+        print(f"DEBUG: Error cancelling operation: {e}")
+
+
 def create_models():
     models_list = get_models()
 
@@ -83,4 +97,5 @@ def create_models():
         description="Select the AI model to use",
         items=models_list,
         default=default_index,
+        update=on_model_change,
     )

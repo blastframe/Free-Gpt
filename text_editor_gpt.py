@@ -26,6 +26,28 @@ def get_model_items(self, context):
     ]
 
 
+def on_text_editor_model_change(self, context):
+    """Callback when the text editor model is changed."""
+    print(f"DEBUG: Text editor model changed to: {context.scene.text_editor_gpt_model}")
+
+    # Cancel any running operation in the main Free GPT panel
+    try:
+        from .prompt_op import G4F_OT_Callback
+
+        if G4F_OT_Callback.cancel_current_operation():
+            print("DEBUG: Cancelled running operation due to text editor model change")
+    except Exception as e:
+        print(f"DEBUG: Error cancelling operation: {e}")
+
+    # Also update the main panel model if it exists
+    try:
+        if hasattr(context.scene, "ai_models"):
+            context.scene.ai_models = context.scene.text_editor_gpt_model
+            print("DEBUG: Synchronized main panel model")
+    except Exception as e:
+        print(f"DEBUG: Error synchronizing models: {e}")
+
+
 class TEXT_OT_send_to_gpt(Operator):
     """Send text document content to GPT model"""
 
@@ -152,6 +174,7 @@ def register():
         description="Select the GPT model to use",
         items=get_model_items,
         default=0,
+        update=on_text_editor_model_change,
     )
 
     # Add to text editor header
