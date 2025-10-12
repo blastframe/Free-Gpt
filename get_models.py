@@ -1,81 +1,112 @@
 import json
 import os
-from .Settings import JSON_PATH
+import re
+import urllib.request
 from typing import List, Tuple
 
-no_dep = False
-try:
-    import g4f
-except ModuleNotFoundError:
-    no_dep = True
+from .Settings import JSON_PATH
+
+# Map legacy model names to their current equivalents.
+# Some model identifiers change over time; mapping them here prevents
+# hard‑coded names from silently failing when the underlying provider
+# renames a model.
+MODEL_ALIASES = {
+    # Older gemini pro model has been replaced by the preview model.
+    "gemini-2.5-pro": "models/gemini-2.5-pro-preview-03-25",
+}
+
+# Additional models that are not yet part of g4f.models._all_models.  These are
+# manually curated from the g4f documentation page and include newer
+# ChatGPT‑5 and Claude models.  If g4f later exposes these models
+# natively, they will be de‑duplicated automatically.
+EXTRA_MODELS = [
+    "gpt-5",            # ChatGPT 5 (general)
+    "gpt-5-turbo",      # ChatGPT 5 Turbo variant
+    "claude-3-sonnet",  # Anthropic Claude 3 Sonnet
+    "claude-3-haiku",   # Anthropic Claude 3 Haiku
+    "claude-3-opus",    # Anthropic Claude 3 Opus
+]
+
+def _fetch_models_from_docs() -> List[str]:
+    """
+    Fetch available model identifiers from the g4f documentation page.
+
+    The documentation lists models using a ``models/<name>`` prefix.  This
+    function downloads the page and extracts the model names using a simple
+    regular expression.  In case of any failure (for example, no internet
+    connection), an empty list is returned.
+    """
+    url = "https://g4f.dev/docs/providers-and-models"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        # Extract everything following "models/" up to the next whitespace or quote.
+        matches = re.findall(r"models/([a-zA-Z0-9_.\\-]+)", html)
+        # Deduplicate while preserving order
+        seen = set()
+        result = []
+        for m in matches:
+            if m not in seen:
+                seen.add(m)
+                result.append(m)
+        return result
+    except Exception:
+        # On network or parsing failure, silently fall back to an empty list.
+        return []
 
 
 def get_models() -> List[Tuple[str, str, str]]:
-    """Get a list of available models.
+    """
+    Build a list of available model tuples (id, name, description).
+
+    The base list is sourced from g4f.models._all_models if that module is
+    available.  It is combined with a set of extra models sourced from the
+    g4f documentation and some manually curated names.  Models listed in the
+    ``deprecated`` array of the JSON configuration file are removed.  Any
+    aliases defined in MODEL_ALIASES are resolved to their canonical names.
 
     Returns:
-        List[Tuple[str, str, str]]: A list of tuples where each tuple contains the model name repeated three times.
+        A list of triples suitable for use with Blender's EnumProperty.
     """
-    file_path = JSON_PATH
-    available_models = []
     deprecated_models = set()
-
-    # Get supported models from g4f if available
-    g4f_supported_models = set()
-    if not no_dep:
+    if os.path.exists(JSON_PATH):
         try:
-            # Get models that g4f actually supports
-            g4f_supported_models = set(g4f.models._all_models)
-
-            # Also check ModelUtils.convert for additional validation
-            if hasattr(g4f.models, "ModelUtils") and hasattr(
-                g4f.models.ModelUtils, "convert"
-            ):
-                converter_models = set(g4f.models.ModelUtils.convert.keys())
-                g4f_supported_models.update(converter_models)
-
-        except Exception:
-            pass  # Silently continue if g4f model detection fails
-
-    # Load configuration
-    if os.path.exists(file_path):
-        try:
-            with open(file_path, "r") as file:
-                data = json.load(file)
+            with open(JSON_PATH, "r") as f:
+                data = json.load(f)
             deprecated_models = set(data.get("deprecated", []))
-
-            # Use active models from config, only include if supported by g4f
-            config_models = data.get("active", [])
-            if config_models:
-                for model in config_models:
-                    if model not in deprecated_models:
-                        # Only include models that g4f actually supports
-                        if (
-                            not g4f_supported_models
-                            or model in g4f_supported_models
-                            or no_dep
-                        ):
-                            available_models.append((model, model, model))
-                        # Silently skip unsupported models
         except Exception:
-            pass  # Silently continue if config reading fails
+            # If the JSON config cannot be read, treat it as empty.
+            deprecated_models = set()
 
-    # If no models from config, use fallback models that we know work
-    if not available_models:
-        fallback_models = [
-            "gpt-4o",
-            "gpt-4o-mini",
-            "claude-3.5-sonnet",
-            "gemini-1.5-pro",
-            "o1-mini",
+    base_models: List[str] = []
+    # Attempt to import g4f to retrieve its internal model registry.  Guarded by
+    # a try/except so the add‑on still functions when g4f is not installed.
+    try:
+        import g4f  # type: ignore
+        # Disable automatic version checks to avoid network calls.
+        g4f.debug.version_check = False  # type: ignore
+        base_models = [
+            model
+            for model in getattr(g4f.models, "_all_models", [])
+            if model not in deprecated_models
         ]
+    except Exception:
+        base_models = []
 
-        for model in fallback_models:
-            # Only add fallback if we know it's supported or can't check
-            if not g4f_supported_models or model in g4f_supported_models or no_dep:
-                available_models.append((model, model, model))
+    # Fetch models from the documentation as a fallback/augmentation.
+    docs_models = _fetch_models_from_docs()
 
-    # Sort the models alphabetically
-    available_models.sort(key=lambda x: x[0].lower())
+    # Merge base, docs and extra lists, apply aliases and remove deprecated items.
+    combined: List[str] = []
+    for model in base_models + docs_models + EXTRA_MODELS:
+        # Resolve alias if one exists.
+        canonical = MODEL_ALIASES.get(model, model)
+        if canonical in deprecated_models:
+            continue
+        if canonical not in combined:
+            combined.append(canonical)
 
-    return available_models
+    # Create triplets (identifier, name, description).  Use the model id for all
+    # three values because the UI only shows the name once.
+    return [(m, m, m) for m in combined]
+

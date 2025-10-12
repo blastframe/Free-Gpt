@@ -26,15 +26,13 @@ except ModuleNotFoundError:
     no_g4f = True
 
 
+
 class G4F_OT_Callback(bpy.types.Operator):
     """Operator to handle AI generation tasks with progress monitoring in Blender."""
 
     bl_idname = "g4f.callback"
     bl_label = "Callback for Thread"
     bl_description = "Callback Model Operator"
-
-    # Class variable to track the currently running instance
-    _current_instance = None
 
     # --- Initialization ---
     def __init__(self, *args, **kwargs):
@@ -44,16 +42,6 @@ class G4F_OT_Callback(bpy.types.Operator):
         self._progress_lock = threading.Lock()  # Lock for thread-safe progress updates
 
     # --- Class Methods ---
-    @classmethod
-    def cancel_current_operation(cls):
-        """Cancel the currently running operation if any."""
-        if cls._current_instance is not None:
-            print("DEBUG: Cancelling current operation due to model change")
-            cls._current_instance.is_cancelled = True
-            cls._current_instance = None
-            return True
-        return False
-
     @classmethod
     def poll(cls, context):
         """Check if the operator can be executed.
@@ -80,25 +68,13 @@ class G4F_OT_Callback(bpy.types.Operator):
         Returns:
             set: {'RUNNING_MODAL'} to indicate modal operation.
         """
-        print("DEBUG: Execute method called")
-
-        # Cancel any existing operation
-        if self.__class__._current_instance is not None:
-            print("DEBUG: Cancelling existing operation before starting new one")
-            self.__class__.cancel_current_operation()
-
-        # Set this instance as the current one
-        self.__class__._current_instance = self
-
         # Initialize logging and console
         self.logger = setup_logger()
         self.console = Console()
         self.logger.info("Starting new G4F callback operation")
         self.console.print("[bold cyan]Starting AI generation...[/bold cyan]")
-        print("DEBUG: Logger and console initialized")
 
         # Set up initial state
-        print("DEBUG: Setting up initial state")
         context.scene.g4f_button_pressed = True
         with self._progress_lock:
             self._progress = 0.0
@@ -111,52 +87,30 @@ class G4F_OT_Callback(bpy.types.Operator):
         self._thread = None
         self._timer = None
         self.is_image_model = False
-        print("DEBUG: Initial state set")
 
         # Get input data
         ai_model = context.scene.ai_models
         chat_input = context.scene.g4f_chat_input
         chat_history = context.scene.g4f_chat_history
-        print(
-            f"DEBUG: Got input data - Model: {ai_model}, Input: '{chat_input[:50]}...'"
-        )
-
         system_prompt = self.get_system_prompt(ai_model)
-        print(f"DEBUG: Got system prompt, length: {len(system_prompt)}")
 
         # Launch generation thread
-        print("DEBUG: About to launch thread")
         self.logger.debug(
             f"Launching thread with model: {ai_model}, input length: {len(chat_input)}"
         )
         self.console.print(f"[cyan]Using model:[/cyan] [italic]{ai_model}[/italic]")
-
-        try:
-            self._thread = threading.Thread(
-                target=self.generate_g4f_code,
-                args=(chat_input, chat_history, ai_model, system_prompt),
-            )
-            print("DEBUG: Thread created successfully")
-            self._thread.start()
-            print("DEBUG: Thread started successfully")
-        except Exception as e:
-            print(f"DEBUG: Error creating/starting thread: {e}")
-            return {"CANCELLED"}
+        self._thread = threading.Thread(
+            target=self.generate_g4f_code,
+            args=(chat_input, chat_history, ai_model, system_prompt),
+        )
+        self._thread.start()
 
         # Set up modal timer
-        print("DEBUG: Setting up modal timer")
-        try:
-            self._timer = context.window_manager.event_timer_add(
-                0.01, window=context.window
-            )
-            print("DEBUG: Timer created successfully")
-        except Exception as e:
-            print(f"DEBUG: Error creating timer: {e}")
-            return {"CANCELLED"}
-
+        self._timer = context.window_manager.event_timer_add(
+            0.01, window=context.window
+        )
         self.report({"INFO"}, "Generating... (ESC=Abort)")
         context.window_manager.modal_handler_add(self)
-        print("DEBUG: Modal handler added, returning RUNNING_MODAL")
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
@@ -170,7 +124,6 @@ class G4F_OT_Callback(bpy.types.Operator):
             set: Status indicating how to proceed ('PASS_THROUGH', 'CANCELLED', 'FINISHED').
         """
         if event.type == "ESC":
-            print("DEBUG: ESC key pressed")
             self.logger.info("User requested abort via ESC key")
             self.console.print(
                 "[bold red]ESC pressed - Aborting operation...[/bold red]"
@@ -180,22 +133,13 @@ class G4F_OT_Callback(bpy.types.Operator):
             return {"PASS_THROUGH"}
 
         if event.type == "TIMER":
-            # Update progress
             with self._progress_lock:
-                current_progress = self._progress
-                context.scene.g4f_progress = current_progress
-
+                context.scene.g4f_progress = self._progress
             context.area.tag_redraw()  # Redraw UI to reflect progress
-
-            # Check if cancelled
             if self.is_cancelled and self.cancel_done:
-                print("DEBUG: Operation cancelled, cleaning up")
                 self.cleanup(context)
                 return {"CANCELLED"}
-
-            # Check if done
             if self.is_done and not self.is_cancelled:
-                print("DEBUG: Operation completed, executing callback")
                 self.logger.debug("Operation completed, executing callback")
                 self.console.print(
                     "[green]Generation complete, executing callback...[/green]"
@@ -203,22 +147,6 @@ class G4F_OT_Callback(bpy.types.Operator):
                 self.callback(context, self.code_buffers, self.is_image_model)
                 self.cleanup(context)
                 return {"FINISHED"}
-
-            # Check for errors
-            if self.error:
-                print(f"DEBUG: Error detected in modal: {self.error}")
-                self.cleanup(context)
-                return {"CANCELLED"}
-
-            # Print progress occasionally for debugging
-            if hasattr(self, "_last_debug_progress"):
-                if abs(current_progress - self._last_debug_progress) > 0.1:
-                    print(f"DEBUG: Progress update: {current_progress:.2f}")
-                    self._last_debug_progress = current_progress
-            else:
-                print(f"DEBUG: Initial progress: {current_progress:.2f}")
-                self._last_debug_progress = current_progress
-
         return {"PASS_THROUGH"}
 
     # --- Generation Logic ---
@@ -231,16 +159,10 @@ class G4F_OT_Callback(bpy.types.Operator):
             model (str): AI model name.
             system_prompt (str): System prompt for the AI.
         """
-        print("DEBUG: ===== THREAD STARTED - generate_g4f_code method called =====")
-
         self.logger.info("Starting generation")
         self.console.print("[blue]Generating response...[/blue]")
-        print(f"DEBUG: Starting generation with model: {model}")
-        print(f"DEBUG: Prompt length: {len(prompt)}")
 
         # Format chat messages
-        self.console.print("[cyan]Formatting chat messages...[/cyan]")
-        print("DEBUG: Formatting chat messages")
         formatted_messages = [{"role": "system", "content": system_prompt}]
         for message in chat_history[-10:]:
             role = "assistant" if message.type == "assistant" else message.type.lower()
@@ -255,32 +177,18 @@ class G4F_OT_Callback(bpy.types.Operator):
         else:
             formatted_messages.append({"role": "user", "content": wrap_prompt(prompt)})
 
-        print(f"DEBUG: Formatted {len(formatted_messages)} messages")
-
-        # Check if model is supported and get stream capability safely
-        self.console.print("[cyan]Checking model support...[/cyan]")
-        print(f"DEBUG: Checking if model {model} supports streaming")
-        stream = False
+        # Determine if streaming is supported for the selected model.
+        # Accessing ModelUtils may raise errors if the model is unknown or
+        # unavailable; in that case fall back to non‑streaming and log the issue.
         try:
-            if model in g4f.models.ModelUtils.convert:
-                stream = g4f.models.ModelUtils.convert[
-                    model
-                ].best_provider.supports_stream
-                print(f"DEBUG: Model {model} streaming support: {stream}")
-            else:
-                print(f"DEBUG: Model {model} not found in g4f converter")
-                self.logger.warning(
-                    f"Model {model} not found in g4f.models.ModelUtils.convert, using non-streaming"
-                )
+            stream = g4f.models.ModelUtils.convert[model].best_provider.supports_stream
         except Exception as e:
-            print(f"DEBUG: Error checking stream support: {e}")
             self.logger.warning(
-                f"Error checking stream support for {model}: {e}, using non-streaming"
+                f"Could not determine streaming support for model '{model}': {e}. Falling back to non-streaming."
             )
+            stream = False
 
         try:
-            print("DEBUG: Creating g4f client")
-            self.console.print("[cyan]Creating AI client...[/cyan]")
             client = g4f.client.Client()
             with self._progress_lock:
                 self._progress = 0.1  # Initializing
@@ -289,13 +197,10 @@ class G4F_OT_Callback(bpy.types.Operator):
                 completion_text = ""
                 self.logger.debug("Using streaming response")
                 self.console.print("[magenta]Streaming response...[/magenta]")
-                print("DEBUG: Starting streaming response")
-
                 with Live(
                     console=self.console, refresh_per_second=30, transient=False
                 ) as live:
                     chunk_count = 0
-                    print("DEBUG: Starting to receive chunks")
                     for chunk in stream_response(formatted_messages, model):
                         if self.is_cancelled:
                             self.logger.warning("Stream cancelled by user")
@@ -304,10 +209,6 @@ class G4F_OT_Callback(bpy.types.Operator):
                             )
                             self.cancel_done = True
                             return
-
-                        print(
-                            f"DEBUG: Received chunk {chunk_count}: {repr(chunk)[:100]}..."
-                        )
 
                         # Parse chunk if it's in SSE format (data: {"content": "..."})
                         if isinstance(chunk, str):
@@ -327,7 +228,6 @@ class G4F_OT_Callback(bpy.types.Operator):
                                         f"Parsed chunk content: {repr(content)}"
                                     )
                                 except json.JSONDecodeError as e:
-                                    print(f"DEBUG: JSON decode error: {e}")
                                     self.logger.warning(
                                         f"Invalid chunk format: {repr(chunk)} - Error: {str(e)}"
                                     )
@@ -352,18 +252,14 @@ class G4F_OT_Callback(bpy.types.Operator):
                 self.console.print(
                     "[magenta]Generating non-streaming response...[/magenta]"
                 )
-                print("DEBUG: Using non-streaming response")
                 with self._progress_lock:
                     self._progress = 0.3  # Sending request
-                print("DEBUG: Sending request to AI")
                 response = client.chat.completions.create(
                     model=model, messages=formatted_messages
                 )
-                print("DEBUG: Received response from AI")
                 with self._progress_lock:
                     self._progress = 0.7  # Response received
                 completion_text = str(response.choices[0].message.content)
-                print(f"DEBUG: Response text length: {len(completion_text)}")
                 with self._progress_lock:
                     self._progress = 0.8  # Processing response
                 self.console.print(Markdown(completion_text.strip()))
@@ -373,49 +269,33 @@ class G4F_OT_Callback(bpy.types.Operator):
                     self.cancel_done = True
                     return
 
-            print("DEBUG: Starting response processing")
-            self.console.print("[cyan]Processing AI response...[/cyan]")
-
             # Process response into code buffers
             if self.is_image_model:
-                print("DEBUG: Processing as image model")
                 self.code_buffers = [
                     f"# Image Description:\n# {completion_text.strip()}"
                 ]
             else:
-                print("DEBUG: Processing as code model")
-                # Clean the response to remove echoed prompts
-                print(f"DEBUG: Original response preview: {completion_text[:200]}...")
-                cleaned_response = self.clean_response(completion_text, prompt)
-                print(f"DEBUG: Cleaned response preview: {cleaned_response[:200]}...")
-
                 code_blocks = re.findall(
-                    r"```(?:python)?\s*\n(.*?)\n```", cleaned_response, re.DOTALL
+                    r"```(?:python)?\s*\n(.*?)\n```", completion_text, re.DOTALL
                 )
                 if not code_blocks:
-                    code_blocks = re.findall(
-                        r"```(.*?)```", cleaned_response, re.DOTALL
-                    )
-                print(f"DEBUG: Found {len(code_blocks)} code blocks")
+                    code_blocks = re.findall(r"```(.*?)```", completion_text, re.DOTALL)
                 self.code_buffers = (
                     [
                         re.sub(r"^python", "", code.strip(), flags=re.MULTILINE)
                         for code in code_blocks
                     ]
                     if code_blocks
-                    else [cleaned_response]
+                    else [completion_text]
                 )
 
             with self._progress_lock:
                 self._progress = 0.9  # Finalizing
-            print("DEBUG: Generation process completed successfully")
             self.logger.debug("Generation complete")
             self.console.print("[magenta]Generation completed[/magenta]")
             self.is_done = True
 
         except Exception as e:
-            print(f"DEBUG: Exception in generation: {str(e)}")
-            print(f"DEBUG: Full traceback: {traceback.format_exc()}")
             self.logger.error(
                 f"Error in generation: {str(e)}\n{traceback.format_exc()}"
             )
@@ -453,82 +333,6 @@ class G4F_OT_Callback(bpy.types.Operator):
             self.logger.error(f"Error reading JSON config: {str(e)}")
             self.console.print(f"[red]Error reading model config: {str(e)}[/red]")
         return code_system_prompt
-
-    def clean_response(self, response, original_prompt):
-        """Clean the AI response to remove echoed prompts and unnecessary content.
-
-        Args:
-            response (str): The full AI response
-            original_prompt (str): The original user prompt that might be echoed
-
-        Returns:
-            str: Cleaned response without echoed prompts
-        """
-        print(f"DEBUG: Cleaning response. Original prompt: '{original_prompt}'")
-
-        # Remove the original prompt if it appears at the beginning of the response
-        lines = response.split("\n")
-        cleaned_lines = []
-
-        # Skip lines that match or closely match the original prompt
-        prompt_words = set(original_prompt.lower().split())
-        prompt_lower = original_prompt.lower()
-
-        for i, line in enumerate(lines):
-            line_stripped = line.strip()
-            line_lower = line_stripped.lower()
-            line_words = set(line_lower.split())
-
-            # Skip empty lines at the beginning
-            if not line_stripped and not cleaned_lines:
-                continue
-
-            # If this line contains the exact prompt or most of the prompt words, skip it
-            if (
-                prompt_lower in line_lower
-                or line_lower in prompt_lower
-                or (
-                    len(prompt_words) > 2
-                    and len(prompt_words.intersection(line_words))
-                    > len(prompt_words) * 0.6
-                )
-            ):
-                print(f"DEBUG: Skipping line that matches prompt: '{line_stripped}'")
-                continue
-
-            # Skip common AI response patterns that echo the prompt
-            skip_patterns = [
-                "you asked",
-                "here's",
-                "i'll help",
-                "to create",
-                "for your request",
-                "you want",
-                "you're asking",
-                "you need",
-                "let me help",
-                "i understand",
-                "based on your",
-                "according to",
-                "as requested",
-                "you mentioned",
-                "here is",
-                "i'll create",
-                "i'll make",
-                "let's create",
-                "let's make",
-            ]
-
-            if any(line_lower.startswith(pattern) for pattern in skip_patterns):
-                print(f"DEBUG: Skipping AI pattern line: '{line_stripped}'")
-                continue
-
-            # Keep the line
-            cleaned_lines.append(line)
-
-        result = "\n".join(cleaned_lines).strip()
-        print(f"DEBUG: Cleaned response preview: '{result[:150]}...'")
-        return result
 
     def callback(self, context, code_buffers, is_image_model):
         """Process the generated response and update Blender state.
@@ -635,71 +439,6 @@ class G4F_OT_Callback(bpy.types.Operator):
         message.type = "assistant"
         message.content = response_content
 
-        # Create new text document with the AI response
-        if not is_image_model and code_buffers:
-            self.logger.debug("Creating new text document with AI response")
-            self.console.print("[blue]Creating new text document...[/blue]")
-            try:
-                # Create a new text datablock
-                text_name = "AI_Response"
-
-                # Ensure unique name if text already exists
-                counter = 1
-                while text_name in bpy.data.texts:
-                    text_name = f"AI_Response_{counter:03d}"
-                    counter += 1
-
-                # Create the text datablock
-                text_datablock = bpy.data.texts.new(name=text_name)
-
-                # Add the full response content including the formatted code
-                full_response = "\n".join(code_buffers)
-                text_datablock.write(full_response)
-
-                # Try to open it in a text editor if possible
-                try:
-                    # Look for an existing text editor area or create one
-                    text_editor_found = False
-                    for area in context.screen.areas:
-                        if area.type == "TEXT_EDITOR":
-                            # Set the text in the existing text editor
-                            area.spaces.active.text = text_datablock
-                            text_editor_found = True
-                            break
-
-                    # If no text editor found, try to open the text in a new area
-                    if not text_editor_found:
-                        # Find the largest area that we can split
-                        largest_area = max(
-                            context.screen.areas, key=lambda a: a.width * a.height
-                        )
-                        if largest_area and largest_area.type not in ["TEXT_EDITOR"]:
-                            # Override context to split the area
-                            with context.temp_override(area=largest_area):
-                                bpy.ops.screen.area_split(
-                                    direction="VERTICAL", factor=0.5
-                                )
-
-                            # Set the new area to text editor
-                            new_area = context.screen.areas[-1]
-                            new_area.type = "TEXT_EDITOR"
-                            new_area.spaces.active.text = text_datablock
-
-                except Exception as e:
-                    self.logger.warning(f"Could not open text editor: {str(e)}")
-                    # Text is still created, just not opened
-
-                self.logger.info(f"Created text document: {text_name}")
-                self.console.print(f"[green]Created text document: {text_name}[/green]")
-                self.report(
-                    {"INFO"}, f"AI response saved to text document: {text_name}"
-                )
-
-            except Exception as e:
-                self.logger.error(f"Error creating text document: {str(e)}")
-                self.console.print(f"[red]Error creating text document: {str(e)}[/red]")
-                self.report({"WARNING"}, f"Could not create text document: {str(e)}")
-
         context.scene.g4f_button_pressed = False
         context.scene.g4f_progress = 1.0  # Mark completion
         self.is_done = True
@@ -712,22 +451,12 @@ class G4F_OT_Callback(bpy.types.Operator):
         Args:
             context: Blender context.
         """
-        print("DEBUG: Cleanup method called")
-
-        # Clear the current instance if it's this one
-        if self.__class__._current_instance == self:
-            self.__class__._current_instance = None
-            print("DEBUG: Cleared current instance")
-
         try:
             if self._timer is not None:
-                print("DEBUG: Removing timer")
                 context.window_manager.event_timer_remove(self._timer)
                 self._timer = None
             if self._thread is not None and self._thread.is_alive():
-                print("DEBUG: Joining thread")
                 self._thread.join(timeout=1.0)
-            print("DEBUG: Resetting UI state")
             context.scene.g4f_button_pressed = False
             context.scene.g4f_progress = 0.0
             with self._progress_lock:
@@ -742,30 +471,8 @@ class G4F_OT_Callback(bpy.types.Operator):
             self.console.print("[yellow]Cleanup completed[/yellow]")
         except Exception as e:
             self.logger.error(f"Error during cleanup: {str(e)}")
-
-
-class G4F_OT_Cancel(bpy.types.Operator):
-    """Cancel the current AI generation operation."""
-
-    bl_idname = "g4f.cancel"
-    bl_label = "Cancel Generation"
-    bl_description = "Cancel the current AI generation process"
-
-    @classmethod
-    def poll(cls, context):
-        """Check if there's an operation to cancel."""
-        return context.scene.g4f_button_pressed
-
-    def execute(self, context):
-        """Cancel the current operation."""
-        print("DEBUG: Manual cancel requested")
-        if G4F_OT_Callback.cancel_current_operation():
-            self.report({"INFO"}, "Generation cancelled")
-            print("DEBUG: Successfully cancelled operation")
-        else:
-            self.report({"WARNING"}, "No operation to cancel")
-            print("DEBUG: No operation found to cancel")
-        return {"FINISHED"}
+            self.console.print(f"[red]Cleanup error:[/red] {str(e)}")
+            self.report({"ERROR"}, f"Cleanup failed: {str(e)}")
 
 
 class G4F_TEST_OT_TestModels(bpy.types.Operator):

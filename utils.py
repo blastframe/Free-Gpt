@@ -1,23 +1,33 @@
 import logging
 import os
+import sys
 import bpy
 from .get_models import get_models
 
 no_dep = False
 try:
-    import g4f
-    import g4f.client
-
-    g4f.debug.version_check = False
+    import g4f  # type: ignore
+    import g4f.client  # type: ignore
+    # Disable automatic version checks to avoid spurious warnings or delays.
+    g4f.debug.version_check = False  # type: ignore
 except ModuleNotFoundError:
     no_dep = True
 
-import logging
+# re-export logging so callers can import directly from utils
+import logging  # noqa: E402  (redeclared for backward compatibility)
 
-
-def wrap_prompt(prompt):
-    wrapped = f"""{prompt} . Don't write code which uses bpy.context.active_object.Make sure to return all code in only one code blocks 
+def wrap_prompt(prompt: str) -> str:
     """
+    Wrap the user prompt with additional instructions to guide the AI model.
+
+    This helper ensures that Blender code is returned in a single code block
+    and discourages the use of active objects, which can lead to brittle
+    scripts.
+    """
+    wrapped = (
+        f"{prompt} . Don't write code which uses bpy.context.active_object."
+        "Make sure to return all code in only one code blocks "
+    )
     return wrapped
 
 
@@ -54,48 +64,50 @@ def stream_response(message, model):
 
 
 def setup_logger():
+    """
+    Configure and return a logger for the G4F callback.
+
+    Logs are written both to a file on disk and to the system console so the
+    Blender user can monitor progress in the System Console.  Markdown and rich
+    loggers are suppressed to reduce noise.
+    """
+    logger = logging.getLogger("G4F_Callback")
+    # If handlers are already configured, simply return the existing logger.
+    if logger.handlers:
+        return logger
+
+    logger.setLevel(logging.DEBUG)
+    # Ensure the directory for the log file exists.
     log_path = os.path.join(os.path.dirname(__file__), "data", "g4f_callbacks.log")
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format="%(asctime)s - %(levelname)s - %(message)s",
-        filename=log_path,
+    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+
+    # Create formatter for both handlers.
+    formatter = logging.Formatter(
+        "%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S"
     )
-    logging.getLogger("markdown_it").setLevel(
-        logging.WARNING
-    )  # Silence Markdown parsing logs
-    logging.getLogger("rich").setLevel(logging.WARNING)  # Silence rich internal logs
 
-    return logging.getLogger("G4F_Callback")
+    # File handler
+    fh = logging.FileHandler(log_path, mode="a", encoding="utf-8")
+    fh.setLevel(logging.DEBUG)
+    fh.setFormatter(formatter)
+    logger.addHandler(fh)
 
+    # Stream handler to stdout (system console)
+    sh = logging.StreamHandler(stream=sys.stdout)
+    sh.setLevel(logging.DEBUG)
+    sh.setFormatter(formatter)
+    logger.addHandler(sh)
 
-def on_model_change(self, context):
-    """Callback when the AI model is changed."""
-    print(f"DEBUG: Model changed to: {context.scene.ai_models}")
+    # Silence noisy third‑party loggers.
+    logging.getLogger("markdown_it").setLevel(logging.WARNING)
+    logging.getLogger("rich").setLevel(logging.WARNING)
 
-    # Cancel any running operation
-    try:
-        from .prompt_op import G4F_OT_Callback
-
-        if G4F_OT_Callback.cancel_current_operation():
-            print("DEBUG: Cancelled running operation due to model change")
-    except Exception as e:
-        print(f"DEBUG: Error cancelling operation: {e}")
+    return logger
 
 
 def create_models():
-    models_list = get_models()
-
-    # Find the index of gemini-2.5-pro for the default
-    default_index = 0  # Default to first item
-    for i, (model_id, _, _) in enumerate(models_list):
-        if model_id == "gemini-2.5-pro":
-            default_index = i
-            break
-
     bpy.types.Scene.ai_models = bpy.props.EnumProperty(
         name="AI Model",
         description="Select the AI model to use",
-        items=models_list,
-        default=default_index,
-        update=on_model_change,
+        items=get_models(),
     )
