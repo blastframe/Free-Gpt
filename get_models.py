@@ -20,6 +20,23 @@ def get_models() -> List[Tuple[str, str, str]]:
     available_models = []
     deprecated_models = set()
 
+    # Get supported models from g4f if available
+    g4f_supported_models = set()
+    if not no_dep:
+        try:
+            # Get models that g4f actually supports
+            g4f_supported_models = set(g4f.models._all_models)
+
+            # Also check ModelUtils.convert for additional validation
+            if hasattr(g4f.models, "ModelUtils") and hasattr(
+                g4f.models.ModelUtils, "convert"
+            ):
+                converter_models = set(g4f.models.ModelUtils.convert.keys())
+                g4f_supported_models.update(converter_models)
+
+        except Exception:
+            pass  # Silently continue if g4f model detection fails
+
     # Load configuration
     if os.path.exists(file_path):
         try:
@@ -27,40 +44,38 @@ def get_models() -> List[Tuple[str, str, str]]:
                 data = json.load(file)
             deprecated_models = set(data.get("deprecated", []))
 
-            # Use active models from config if available
-            active_models = data.get("active", [])
-            if active_models:
-                available_models = [
-                    (model, model, model)
-                    for model in active_models
-                    if model not in deprecated_models
-                ]
-        except Exception as e:
-            print(f"Error reading models config: {e}")
+            # Use active models from config, only include if supported by g4f
+            config_models = data.get("active", [])
+            if config_models:
+                for model in config_models:
+                    if model not in deprecated_models:
+                        # Only include models that g4f actually supports
+                        if (
+                            not g4f_supported_models
+                            or model in g4f_supported_models
+                            or no_dep
+                        ):
+                            available_models.append((model, model, model))
+                        # Silently skip unsupported models
+        except Exception:
+            pass  # Silently continue if config reading fails
 
-    # Fallback to g4f models if no active models or if g4f is available
-    if not available_models and not no_dep:
-        try:
-            g4f_models = [
-                (model, model, model)
-                for model in g4f.models._all_models
-                if model not in deprecated_models
-            ]
-            # Merge with config models, removing duplicates
-            existing_model_names = {model[0] for model in available_models}
-            for model_tuple in g4f_models:
-                if model_tuple[0] not in existing_model_names:
-                    available_models.append(model_tuple)
-        except Exception as e:
-            print(f"Error getting g4f models: {e}")
-
-    # If still no models, provide basic fallbacks
+    # If no models from config, use fallback models that we know work
     if not available_models:
-        available_models = [
-            ("gpt-4o", "gpt-4o", "gpt-4o"),
-            ("gpt-4o-mini", "gpt-4o-mini", "gpt-4o-mini"),
-            ("claude-3.5-sonnet", "claude-3.5-sonnet", "claude-3.5-sonnet"),
-            ("gemini-pro", "gemini-pro", "gemini-pro"),
+        fallback_models = [
+            "gpt-4o",
+            "gpt-4o-mini",
+            "claude-3.5-sonnet",
+            "gemini-1.5-pro",
+            "o1-mini",
         ]
+
+        for model in fallback_models:
+            # Only add fallback if we know it's supported or can't check
+            if not g4f_supported_models or model in g4f_supported_models or no_dep:
+                available_models.append((model, model, model))
+
+    # Sort the models alphabetically
+    available_models.sort(key=lambda x: x[0].lower())
 
     return available_models

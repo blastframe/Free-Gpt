@@ -176,7 +176,21 @@ class G4F_OT_Callback(bpy.types.Operator):
         else:
             formatted_messages.append({"role": "user", "content": wrap_prompt(prompt)})
 
-        stream = g4f.models.ModelUtils.convert[model].best_provider.supports_stream
+        # Check if model is supported and get stream capability safely
+        stream = False
+        try:
+            if model in g4f.models.ModelUtils.convert:
+                stream = g4f.models.ModelUtils.convert[
+                    model
+                ].best_provider.supports_stream
+            else:
+                self.logger.warning(
+                    f"Model {model} not found in g4f.models.ModelUtils.convert, using non-streaming"
+                )
+        except Exception as e:
+            self.logger.warning(
+                f"Error checking stream support for {model}: {e}, using non-streaming"
+            )
 
         try:
             client = g4f.client.Client()

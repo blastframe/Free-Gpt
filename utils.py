@@ -7,11 +7,13 @@ no_dep = False
 try:
     import g4f
     import g4f.client
+
     g4f.debug.version_check = False
 except ModuleNotFoundError:
     no_dep = True
 
 import logging
+
 
 def wrap_prompt(prompt):
     wrapped = f"""{prompt} . Don't write code which uses bpy.context.active_object.Make sure to return all code in only one code blocks 
@@ -67,8 +69,17 @@ def setup_logger():
 
 
 def create_models():
+    models_list = get_models()
+
+    # Ensure gemini-2.5-pro is the default if available
+    default_model = "gemini-2.5-pro"
+    if not any(model[0] == default_model for model in models_list):
+        # If gemini-2.5-pro isn't available, use the first alphabetical model
+        default_model = models_list[0][0] if models_list else "gpt-4o"
+
     bpy.types.Scene.ai_models = bpy.props.EnumProperty(
         name="AI Model",
         description="Select the AI model to use",
-        items=get_models(),
+        items=models_list,
+        default=default_model,
     )
