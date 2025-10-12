@@ -71,15 +71,16 @@ def setup_logger():
 def create_models():
     models_list = get_models()
 
-    # Ensure gemini-2.5-pro is the default if available
-    default_model = "gemini-2.5-pro"
-    if not any(model[0] == default_model for model in models_list):
-        # If gemini-2.5-pro isn't available, use the first alphabetical model
-        default_model = models_list[0][0] if models_list else "gpt-4o"
+    # Find the index of gemini-2.5-pro for the default
+    default_index = 0  # Default to first item
+    for i, (model_id, _, _) in enumerate(models_list):
+        if model_id == "gemini-2.5-pro":
+            default_index = i
+            break
 
     bpy.types.Scene.ai_models = bpy.props.EnumProperty(
         name="AI Model",
         description="Select the AI model to use",
         items=models_list,
-        default=default_model,
+        default=default_index,
     )

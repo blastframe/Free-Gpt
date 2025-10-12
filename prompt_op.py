@@ -160,8 +160,12 @@ class G4F_OT_Callback(bpy.types.Operator):
         """
         self.logger.info("Starting generation")
         self.console.print("[blue]Generating response...[/blue]")
+        print(f"DEBUG: Starting generation with model: {model}")
+        print(f"DEBUG: Prompt length: {len(prompt)}")
 
         # Format chat messages
+        self.console.print("[cyan]Formatting chat messages...[/cyan]")
+        print("DEBUG: Formatting chat messages")
         formatted_messages = [{"role": "system", "content": system_prompt}]
         for message in chat_history[-10:]:
             role = "assistant" if message.type == "assistant" else message.type.lower()
@@ -176,23 +180,32 @@ class G4F_OT_Callback(bpy.types.Operator):
         else:
             formatted_messages.append({"role": "user", "content": wrap_prompt(prompt)})
 
+        print(f"DEBUG: Formatted {len(formatted_messages)} messages")
+
         # Check if model is supported and get stream capability safely
+        self.console.print("[cyan]Checking model support...[/cyan]")
+        print(f"DEBUG: Checking if model {model} supports streaming")
         stream = False
         try:
             if model in g4f.models.ModelUtils.convert:
                 stream = g4f.models.ModelUtils.convert[
                     model
                 ].best_provider.supports_stream
+                print(f"DEBUG: Model {model} streaming support: {stream}")
             else:
+                print(f"DEBUG: Model {model} not found in g4f converter")
                 self.logger.warning(
                     f"Model {model} not found in g4f.models.ModelUtils.convert, using non-streaming"
                 )
         except Exception as e:
+            print(f"DEBUG: Error checking stream support: {e}")
             self.logger.warning(
                 f"Error checking stream support for {model}: {e}, using non-streaming"
             )
 
         try:
+            print("DEBUG: Creating g4f client")
+            self.console.print("[cyan]Creating AI client...[/cyan]")
             client = g4f.client.Client()
             with self._progress_lock:
                 self._progress = 0.1  # Initializing
@@ -201,10 +214,13 @@ class G4F_OT_Callback(bpy.types.Operator):
                 completion_text = ""
                 self.logger.debug("Using streaming response")
                 self.console.print("[magenta]Streaming response...[/magenta]")
+                print("DEBUG: Starting streaming response")
+
                 with Live(
                     console=self.console, refresh_per_second=30, transient=False
                 ) as live:
                     chunk_count = 0
+                    print("DEBUG: Starting to receive chunks")
                     for chunk in stream_response(formatted_messages, model):
                         if self.is_cancelled:
                             self.logger.warning("Stream cancelled by user")
@@ -213,6 +229,10 @@ class G4F_OT_Callback(bpy.types.Operator):
                             )
                             self.cancel_done = True
                             return
+
+                        print(
+                            f"DEBUG: Received chunk {chunk_count}: {repr(chunk)[:100]}..."
+                        )
 
                         # Parse chunk if it's in SSE format (data: {"content": "..."})
                         if isinstance(chunk, str):
@@ -232,6 +252,7 @@ class G4F_OT_Callback(bpy.types.Operator):
                                         f"Parsed chunk content: {repr(content)}"
                                     )
                                 except json.JSONDecodeError as e:
+                                    print(f"DEBUG: JSON decode error: {e}")
                                     self.logger.warning(
                                         f"Invalid chunk format: {repr(chunk)} - Error: {str(e)}"
                                     )
@@ -256,14 +277,18 @@ class G4F_OT_Callback(bpy.types.Operator):
                 self.console.print(
                     "[magenta]Generating non-streaming response...[/magenta]"
                 )
+                print("DEBUG: Using non-streaming response")
                 with self._progress_lock:
                     self._progress = 0.3  # Sending request
+                print("DEBUG: Sending request to AI")
                 response = client.chat.completions.create(
                     model=model, messages=formatted_messages
                 )
+                print("DEBUG: Received response from AI")
                 with self._progress_lock:
                     self._progress = 0.7  # Response received
                 completion_text = str(response.choices[0].message.content)
+                print(f"DEBUG: Response text length: {len(completion_text)}")
                 with self._progress_lock:
                     self._progress = 0.8  # Processing response
                 self.console.print(Markdown(completion_text.strip()))
@@ -273,33 +298,49 @@ class G4F_OT_Callback(bpy.types.Operator):
                     self.cancel_done = True
                     return
 
+            print("DEBUG: Starting response processing")
+            self.console.print("[cyan]Processing AI response...[/cyan]")
+
             # Process response into code buffers
             if self.is_image_model:
+                print("DEBUG: Processing as image model")
                 self.code_buffers = [
                     f"# Image Description:\n# {completion_text.strip()}"
                 ]
             else:
+                print("DEBUG: Processing as code model")
+                # Clean the response to remove echoed prompts
+                print(f"DEBUG: Original response preview: {completion_text[:200]}...")
+                cleaned_response = self.clean_response(completion_text, prompt)
+                print(f"DEBUG: Cleaned response preview: {cleaned_response[:200]}...")
+
                 code_blocks = re.findall(
-                    r"```(?:python)?\s*\n(.*?)\n```", completion_text, re.DOTALL
+                    r"```(?:python)?\s*\n(.*?)\n```", cleaned_response, re.DOTALL
                 )
                 if not code_blocks:
-                    code_blocks = re.findall(r"```(.*?)```", completion_text, re.DOTALL)
+                    code_blocks = re.findall(
+                        r"```(.*?)```", cleaned_response, re.DOTALL
+                    )
+                print(f"DEBUG: Found {len(code_blocks)} code blocks")
                 self.code_buffers = (
                     [
                         re.sub(r"^python", "", code.strip(), flags=re.MULTILINE)
                         for code in code_blocks
                     ]
                     if code_blocks
-                    else [completion_text]
+                    else [cleaned_response]
                 )
 
             with self._progress_lock:
                 self._progress = 0.9  # Finalizing
+            print("DEBUG: Generation process completed successfully")
             self.logger.debug("Generation complete")
             self.console.print("[magenta]Generation completed[/magenta]")
             self.is_done = True
 
         except Exception as e:
+            print(f"DEBUG: Exception in generation: {str(e)}")
+            print(f"DEBUG: Full traceback: {traceback.format_exc()}")
             self.logger.error(
                 f"Error in generation: {str(e)}\n{traceback.format_exc()}"
             )
@@ -337,6 +378,82 @@ class G4F_OT_Callback(bpy.types.Operator):
             self.logger.error(f"Error reading JSON config: {str(e)}")
             self.console.print(f"[red]Error reading model config: {str(e)}[/red]")
         return code_system_prompt
+
+    def clean_response(self, response, original_prompt):
+        """Clean the AI response to remove echoed prompts and unnecessary content.
+
+        Args:
+            response (str): The full AI response
+            original_prompt (str): The original user prompt that might be echoed
+
+        Returns:
+            str: Cleaned response without echoed prompts
+        """
+        print(f"DEBUG: Cleaning response. Original prompt: '{original_prompt}'")
+
+        # Remove the original prompt if it appears at the beginning of the response
+        lines = response.split("\n")
+        cleaned_lines = []
+
+        # Skip lines that match or closely match the original prompt
+        prompt_words = set(original_prompt.lower().split())
+        prompt_lower = original_prompt.lower()
+
+        for i, line in enumerate(lines):
+            line_stripped = line.strip()
+            line_lower = line_stripped.lower()
+            line_words = set(line_lower.split())
+
+            # Skip empty lines at the beginning
+            if not line_stripped and not cleaned_lines:
+                continue
+
+            # If this line contains the exact prompt or most of the prompt words, skip it
+            if (
+                prompt_lower in line_lower
+                or line_lower in prompt_lower
+                or (
+                    len(prompt_words) > 2
+                    and len(prompt_words.intersection(line_words))
+                    > len(prompt_words) * 0.6
+                )
+            ):
+                print(f"DEBUG: Skipping line that matches prompt: '{line_stripped}'")
+                continue
+
+            # Skip common AI response patterns that echo the prompt
+            skip_patterns = [
+                "you asked",
+                "here's",
+                "i'll help",
+                "to create",
+                "for your request",
+                "you want",
+                "you're asking",
+                "you need",
+                "let me help",
+                "i understand",
+                "based on your",
+                "according to",
+                "as requested",
+                "you mentioned",
+                "here is",
+                "i'll create",
+                "i'll make",
+                "let's create",
+                "let's make",
+            ]
+
+            if any(line_lower.startswith(pattern) for pattern in skip_patterns):
+                print(f"DEBUG: Skipping AI pattern line: '{line_stripped}'")
+                continue
+
+            # Keep the line
+            cleaned_lines.append(line)
+
+        result = "\n".join(cleaned_lines).strip()
+        print(f"DEBUG: Cleaned response preview: '{result[:150]}...'")
+        return result
 
     def callback(self, context, code_buffers, is_image_model):
         """Process the generated response and update Blender state.
